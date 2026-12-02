@@ -12,7 +12,7 @@
 
 #include "mount.h"
 
-#define uid_matches() (getuid() >= 2000)
+#define uid_matches() (getuid() >= 10000)
 
 static const char* const suspicious_paths[] = {
 	"/data/adb",
