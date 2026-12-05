@@ -145,6 +145,38 @@ out:
     mutex_unlock(&ksu_hide_list_mutex);
 }
 
+static bool ksu_scrub_hidden_types(char *str)
+{
+    struct ksu_hide_buf *buf;
+    size_t off;
+    bool scrubbed = false;
+
+    if (!str)
+        return false;
+
+    rcu_read_lock();
+    buf = rcu_dereference(ksu_hide_type_list);
+    if (buf) {
+        size_t len = buf->len;
+        off = 0;
+        while (off < len) {
+            const char *entry = buf->data + off;
+            size_t elen = strlen(entry);
+            char *p = str;
+
+            while (elen > 2 && (p = strstr(p, entry)) != NULL) {
+                memset(p + 1, '_', elen - 2);
+                scrubbed = true;
+                p += elen - 1;
+            }
+            off += elen + 1;
+        }
+    }
+    rcu_read_unlock();
+
+    return scrubbed;
+}
+
 static bool ksu_should_hide_context(const char *str)
 {
     struct ksu_hide_buf *buf;
@@ -309,14 +341,17 @@ static __nocfi ssize_t ksu_sel_write(struct file *file, const char __user *ubuf,
     kbuf[len] = 0;
 
     if (ino == KSU_SEL_CONTEXT_INO) {
-        if (ksu_should_hide_context(kbuf)) {
-            char *data = simple_transaction_get(file, ubuf, size);
-            if (IS_ERR(data))
-                return PTR_ERR(data);
-            pr_info_ratelimited("selinux_hide: blocked context: %.40s\n", kbuf);
-            return -EINVAL;
+        if (size >= sizeof(kbuf))
+            goto passthrough;
+        ksu_scrub_hidden_types(kbuf);
+        {
+            mm_segment_t old_fs = get_fs();
+
+            set_fs(KERNEL_DS);
+            ret = orig_sel_write(file, (const char __user *)kbuf, len, pos);
+            set_fs(old_fs);
+            return ret;
         }
-        goto passthrough;
     }
 
     ret = orig_sel_write(file, ubuf, size, pos);
@@ -367,9 +402,18 @@ static __nocfi ssize_t ksu_proc_pid_attr_write(struct file *file, const char __u
         goto passthrough;
     kbuf[len] = '\0';
 
-    if (ksu_should_hide_context(kbuf)) {
-        pr_info_ratelimited("selinux_hide: attr/current blocked: %.40s\n", kbuf);
-        return -EINVAL;
+    if (size >= sizeof(kbuf))
+        goto passthrough;
+
+    ksu_scrub_hidden_types(kbuf);
+    {
+        mm_segment_t old_fs = get_fs();
+        ssize_t ret;
+
+        set_fs(KERNEL_DS);
+        ret = orig_proc_pid_attr_write(file, (const char __user *)kbuf, len, pos);
+        set_fs(old_fs);
+        return ret;
     }
 
 passthrough:
