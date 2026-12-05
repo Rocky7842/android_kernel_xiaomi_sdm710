@@ -7,12 +7,95 @@
 #endif
 #include <linux/uaccess.h>
 #include <linux/fdtable.h>
+#include <linux/namei.h>
+#include <linux/cred.h>
 #include "klog.h" // IWYU pragma: keep
 #include "kernel_compat.h"
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 10, 0) ||                           \
+	defined(CONFIG_IS_HW_HISI) || defined(CONFIG_KSU_ALLOWLIST_WORKAROUND)
+extern int install_session_keyring_to_cred(struct cred *cred,
+					   struct key *keyring);
+#endif
+
 struct file *ksu_filp_open_compat(const char *filename, int flags, umode_t mode)
 {
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 10, 0) ||                           \
+	defined(CONFIG_IS_HW_HISI) || defined(CONFIG_KSU_ALLOWLIST_WORKAROUND)
+	if (init_session_keyring != NULL && !current_cred()->session_keyring) {
+		struct cred *cred = prepare_creds();
+		if (cred) {
+			if (!install_session_keyring_to_cred(
+				    cred, init_session_keyring)) {
+				const struct cred *old_cred =
+					override_creds(cred);
+				struct file *f =
+					filp_open(filename, flags, mode);
+				revert_creds(old_cred);
+				put_cred(cred);
+				return f;
+			}
+			put_cred(cred);
+		}
+	}
+#endif
 	return filp_open(filename, flags, mode);
+}
+
+struct file *ksu_filp_open_nonotify(const char *path, int flags)
+{
+	struct path p;
+	struct file *f;
+	int ret;
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 10, 0) ||                           \
+	defined(CONFIG_IS_HW_HISI) || defined(CONFIG_KSU_ALLOWLIST_WORKAROUND)
+	struct cred *cred = NULL;
+	const struct cred *open_cred = current_cred();
+#endif
+
+	ret = kern_path(path, (flags & O_NOFOLLOW) ? 0 : LOOKUP_FOLLOW, &p);
+	if (ret) {
+		return ERR_PTR(ret);
+	}
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 10, 0) ||                           \
+	defined(CONFIG_IS_HW_HISI) || defined(CONFIG_KSU_ALLOWLIST_WORKAROUND)
+	if (init_session_keyring != NULL && !open_cred->session_keyring) {
+		cred = prepare_creds();
+		if (cred) {
+			if (!install_session_keyring_to_cred(
+				    cred, init_session_keyring)) {
+				const struct cred *old_cred =
+					override_creds(cred);
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 14, 0)
+				f = dentry_open_nonotify(&p, flags, cred);
+#else
+				f = dentry_open(&p, flags | __FMODE_NONOTIFY,
+						cred);
+#endif
+				revert_creds(old_cred);
+				put_cred(cred);
+				path_put(&p);
+				return f;
+			}
+			put_cred(cred);
+		}
+	}
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 14, 0)
+	f = dentry_open_nonotify(&p, flags, open_cred);
+#else
+	f = dentry_open(&p, flags | __FMODE_NONOTIFY, open_cred);
+#endif
+#else
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 14, 0)
+	f = dentry_open_nonotify(&p, flags, current_cred());
+#else
+	f = dentry_open(&p, flags | __FMODE_NONOTIFY, current_cred());
+#endif
+#endif
+
+	path_put(&p);
+	return f;
 }
 
 ssize_t ksu_kernel_read_compat(struct file *p, void *buf, size_t count,

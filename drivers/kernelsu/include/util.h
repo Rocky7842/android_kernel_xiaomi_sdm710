@@ -92,24 +92,6 @@ static inline long ksu_sys_unshare(unsigned long flags)
 
 #endif
 
-static inline struct file *ksu_filp_open_nonotify(const char *path, int flags)
-{
-    struct path p;
-    struct file *f;
-    int ret;
-    ret = kern_path(path, (flags & O_NOFOLLOW) ? 0 : LOOKUP_FOLLOW, &p);
-    if (ret) {
-        return ERR_PTR(ret);
-    }
-
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 14, 0)
-    f = dentry_open_nonotify(&p, flags, current_cred());
-#else
-    f = dentry_open(&p, flags | __FMODE_NONOTIFY, current_cred());
-#endif
-
-    path_put(&p);
-    return f;
-}
+extern struct file *ksu_filp_open_nonotify(const char *path, int flags);
 
 #endif
