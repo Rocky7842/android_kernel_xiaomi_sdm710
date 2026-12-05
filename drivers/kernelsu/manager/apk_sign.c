@@ -22,6 +22,7 @@
 #include "manager/apk_sign.h"
 #include "uapi/app_profile.h"
 #include "klog.h" // IWYU pragma: keep
+#include "compat/kernel_compat.h"
 
 struct sdesc {
 	struct shash_desc shash;
@@ -80,7 +81,7 @@ static bool read_exact(struct file *fp, void *buffer, size_t size, loff_t *pos, 
 	if (*pos < 0 || *pos > end || size > (size_t)(end - *pos))
 		return false;
 
-	return kernel_read(fp, buffer, size, pos) == (ssize_t)size;
+	return ksu_kernel_read_compat(fp, buffer, size, pos) == (ssize_t)size;
 }
 
 static bool read_length_prefixed_end(struct file *fp, loff_t *pos, loff_t container_end, loff_t *value_end)
@@ -191,7 +192,7 @@ static __always_inline bool check_v2_signature(char *path,
 		memset(eocd_buffer, 0, search_size);
 
 		pos = file_size - search_size;
-		if (kernel_read(fp, eocd_buffer, search_size, &pos) != search_size) {
+		if (ksu_kernel_read_compat(fp, eocd_buffer, search_size, &pos) != search_size) {
 			kvfree(eocd_buffer);
 			goto clean;
 		}
