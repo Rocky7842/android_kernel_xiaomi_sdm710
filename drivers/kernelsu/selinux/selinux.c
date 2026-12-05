@@ -270,6 +270,12 @@ bool is_init(const struct cred *cred)
     return is_sid_match(cred, cached_init_sid, INIT_CONTEXT);
 }
 
+bool ksu_is_init_to_ksu_transition(u32 old_sid, u32 new_sid)
+{
+    return cached_init_sid && cached_su_sid &&
+           old_sid == cached_init_sid && new_sid == cached_su_sid;
+}
+
 void escape_to_root_for_adb_root(void)
 {
     struct cred *cred = prepare_creds();

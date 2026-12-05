@@ -57,6 +57,8 @@ bool is_zygote(const struct cred* cred);
 
 bool is_init(const struct cred* cred);
 
+bool ksu_is_init_to_ksu_transition(u32 old_sid, u32 new_sid);
+
 void apply_kernelsu_rules();
 
 int handle_sepolicy(void __user *user_data, u64 data_len);
